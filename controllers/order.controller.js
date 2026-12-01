@@ -27,6 +27,7 @@ const {
   SMTP_USER,
 } = require("../config/config");
 const { sendPushToUsers } = require("../services/notification.service");
+const { sendNewOrderWhatsAppAlert } = require("../services/orderAlert.service");
 
 let mailTransporter;
 const INVOICE_LOGO_PATH = path.join(
@@ -1154,6 +1155,11 @@ const runPostOrderTasks = ({ userId, order, customer, customerEmail }) => {
 
     await Promise.allSettled([
       notifyOrderUser(userId, order, "ORDER_PLACED"),
+      sendNewOrderWhatsAppAlert({
+        order,
+        orderNumber: getOrderNumber(order),
+        customer,
+      }),
       rewardPoints > 0
         ? earnRewardPoints({
             userId,
