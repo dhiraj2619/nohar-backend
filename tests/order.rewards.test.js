@@ -189,10 +189,10 @@ test("missing orders, and cancelling without a reason, are rejected", async () =
   assert.equal((await setStatus("DELIVERED")).statusCode, 404);
 });
 
-test("status and cancel routes require an admin", () => {
+test("order list, status and cancel routes require an admin", () => {
   const { isAdminAuth } = require("../middlewares/auth.middleware");
   const router = require("../routes/order.route");
-  for (const path of ["/cancel/:orderId", "/status/:orderId"]) {
+  for (const path of ["/", "/cancel/:orderId", "/status/:orderId"]) {
     const { route } = router.stack.find((layer) => layer.route?.path === path);
     assert.equal(route.stack[0].handle, isAdminAuth);
   }

@@ -12,7 +12,7 @@ const { isAdminAuth, isAuth } = require("../middlewares/auth.middleware");
 const orderRouter = express.Router();
 
 orderRouter.post("/create", createOrder);
-orderRouter.get("/", getOrders);
+orderRouter.get("/", isAdminAuth, getOrders);
 orderRouter.get("/user/:userId", getUserOrders);
 orderRouter.get("/:orderId/invoice", isAuth, downloadOrderInvoice);
 // Admin only: these change reward points. Customers cancel through WhatsApp support.
