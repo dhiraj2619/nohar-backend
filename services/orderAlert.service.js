@@ -1,13 +1,18 @@
-// WhatsApp "Order confirmed" message sent to the customer through the Fast2SMS
-// WhatsApp API (https://www.fast2sms.com/dev/whatsapp), on the phone number they
-// verified with OTP at login (User.phone).
+// WhatsApp "Order confirmed" and "Order delivered" messages sent to the customer
+// through the Fast2SMS WhatsApp API (https://www.fast2sms.com/dev/whatsapp), on the
+// phone number they verified with OTP at login (User.phone).
 //
-// Required env vars (the message is skipped silently until they are set):
-//   FAST2SMS_API_KEY                     – same key already used for OTP
-//   FAST2SMS_WA_PHONE_NUMBER_ID          – "Phone Number ID" from Fast2SMS → WhatsApp
-//   FAST2SMS_WA_ORDER_CONFIRM_MESSAGE_ID – "Message ID" of the approved customer template
+// Required env vars (a message is skipped silently until they are set):
+//   FAST2SMS_API_KEY                       – same key already used for OTP
+//   FAST2SMS_WA_PHONE_NUMBER_ID            – "Phone Number ID" from Fast2SMS → WhatsApp
+//   FAST2SMS_WA_ORDER_CONFIRM_MESSAGE_ID   – "Message ID" of the approved confirmed template
+//   FAST2SMS_WA_ORDER_DELIVERED_MESSAGE_ID – "Message ID" of the approved delivered template
 //
-// Customer template must have exactly 4 variables, in this order:
+// Delivered template must have exactly 2 variables, in this order:
+//   {{1}} order number without prefix (e.g. 123456)   {{2}} reward points earned
+// plus a static "Rate Us Now" URL button (no variable needed).
+//
+// Confirmed template must have exactly 4 variables, in this order:
 //   {{1}} order number   {{2}} total amount (number only, e.g. 2200)
 //   {{3}} payment details (e.g. Partial COD / PARTIALLY_PAID / via website)
 //   {{4}} items (e.g. 2 x Riyansh Amrit Juice 500ml (₹1100.00/-))
@@ -17,6 +22,7 @@ const {
   FAST2SMS_API_KEY,
   FAST2SMS_WA_PHONE_NUMBER_ID,
   FAST2SMS_WA_ORDER_CONFIRM_MESSAGE_ID,
+  FAST2SMS_WA_ORDER_DELIVERED_MESSAGE_ID,
 } = require("../config/config");
 
 const FAST2SMS_WHATSAPP_URL = "https://www.fast2sms.com/dev/whatsapp";
@@ -127,6 +133,27 @@ const sendOrderConfirmationToCustomer = ({ order, orderNumber, customer }) => {
   });
 };
 
+// "ORDER-#123456" -> "123456" – the template itself adds the "#".
+const formatOrderNumber = (orderNumber) =>
+  String(orderNumber ?? "").replace(/^order[\s_-]*/i, "").replace(/^#+/, "");
+
+// The template is about the points earned, so orders without points are skipped.
+const sendOrderDeliveredToCustomer = async ({ orderNumber, customer, points }) => {
+  const customerNumber = toIndianMobile(customer?.phone);
+
+  if (!(points > 0)) return { skipped: true };
+
+  return sendWhatsAppTemplate({
+    label: "Order delivered WhatsApp",
+    messageId: FAST2SMS_WA_ORDER_DELIVERED_MESSAGE_ID,
+    numbers: customerNumber ? [customerNumber] : [],
+    variables: [formatOrderNumber(orderNumber), formatAmount(points)].map((value) =>
+      cleanVariable(value),
+    ),
+  });
+};
+
 module.exports = {
   sendOrderConfirmationToCustomer,
+  sendOrderDeliveredToCustomer,
 };

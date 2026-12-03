@@ -13,8 +13,9 @@ const AdminInfo = require("../models/adminInfo.model");
 const User = require("../models/users.model");
 const { markCartConverted } = require("../services/lead.service");
 const {
-  earnRewardPoints,
+  creditOrderReward,
   getPointBalance,
+  reverseOrderReward,
   syncPointBalance,
 } = require("../services/rewards.service");
 const {
@@ -29,6 +30,7 @@ const {
 const { sendPushToUsers } = require("../services/notification.service");
 const {
   sendOrderConfirmationToCustomer,
+  sendOrderDeliveredToCustomer,
 } = require("../services/orderAlert.service");
 
 let mailTransporter;
@@ -1153,8 +1155,6 @@ const notifyOrderUser = async (userId, order, status) => {
 
 const runPostOrderTasks = ({ userId, order, customer, customerEmail }) => {
   setImmediate(async () => {
-    const rewardPoints = Math.max(0, Number(order.rewardPointsEarned || 0));
-
     await Promise.allSettled([
       notifyOrderUser(userId, order, "ORDER_PLACED"),
       sendOrderConfirmationToCustomer({
@@ -1162,15 +1162,68 @@ const runPostOrderTasks = ({ userId, order, customer, customerEmail }) => {
         orderNumber: getOrderNumber(order),
         customer,
       }),
-      rewardPoints > 0
-        ? earnRewardPoints({
-            userId,
-            points: rewardPoints,
-            orderId: order._id,
-          })
-        : Promise.resolve(null),
     ]);
   });
+};
+
+const createHttpError = (statusCode, message) =>
+  Object.assign(new Error(message), { statusCode });
+
+// Changes an order's status together with its reward points, so either both are saved
+// or neither: points are credited on DELIVERED and taken back on CANCELLED.
+// applyChange(order) sets the new status, or throws createHttpError to reject it.
+const changeOrderStatus = async (orderId, applyChange) => {
+  const session = await mongoose.startSession();
+
+  try {
+    let order;
+    let deliveredPoints;
+
+    await session.withTransaction(async () => {
+      deliveredPoints = 0;
+      order = await Order.findById(orderId).session(session);
+
+      if (!order) throw createHttpError(404, "Order not found");
+
+      const previousStatus = normalizeOrderStatus(order.orderStatus);
+      applyChange(order);
+
+      if (order.orderStatus === "DELIVERED" && previousStatus !== "DELIVERED") {
+        const points = await creditOrderReward({ order, session });
+
+        // Only message once, even if the status is corrected and set again later.
+        if (!order.deliveryWhatsAppAt) {
+          order.deliveryWhatsAppAt = new Date();
+          deliveredPoints = points;
+        }
+      }
+
+      if (order.orderStatus === "CANCELLED") {
+        await reverseOrderReward({ order, session });
+      }
+
+      await order.save({ session });
+    });
+
+    if (deliveredPoints > 0) {
+      User.findById(order.user)
+        .select("phone")
+        .then((customer) =>
+          sendOrderDeliveredToCustomer({
+            orderNumber: getOrderNumber(order),
+            customer,
+            points: deliveredPoints,
+          }),
+        )
+        .catch((error) => {
+          console.error("Order delivered WhatsApp failed:", error.message);
+        });
+    }
+
+    return order;
+  } finally {
+    await session.endSession();
+  }
 };
 
 const createAdminManualOrder = async (req, res) => {
@@ -1945,24 +1998,13 @@ const cancelOrder = async (req, res) => {
       });
     }
 
-    const order = await Order.findById(orderId);
+    const order = await changeOrderStatus(orderId, (currentOrder) => {
+      if (normalizeOrderStatus(currentOrder.orderStatus) === "CANCELLED") {
+        throw createHttpError(400, "Order is already cancelled");
+      }
 
-    if (!order) {
-      return res.status(404).json({
-        success: false,
-        message: "Order not found",
-      });
-    }
-
-    if (normalizeOrderStatus(order.orderStatus) === "CANCELLED") {
-      return res.status(400).json({
-        success: false,
-        message: "Order is already cancelled",
-      });
-    }
-
-    order.orderStatus = "CANCELLED";
-    await order.save();
+      currentOrder.orderStatus = "CANCELLED";
+    });
     await notifyOrderUser(order.user, order, "CANCELLED");
 
     res.status(200).json({
@@ -1971,6 +2013,12 @@ const cancelOrder = async (req, res) => {
       order,
     });
   } catch (error) {
+    if (error.statusCode) {
+      return res
+        .status(error.statusCode)
+        .json({ success: false, message: error.message });
+    }
+
     res.status(500).json({
       success: false,
       message: "Internal Server Error",
@@ -2105,38 +2153,27 @@ const updateOrderStatus = async (req, res) => {
         .json({ success: false, message: "Invalid order status" });
     }
 
-    const order = await Order.findById(orderId);
+    const normalizedReason = String(cancellationReason || "").trim();
 
-    if (!order) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Order not found" });
-    }
+    const order = await changeOrderStatus(orderId, (currentOrder) => {
+      if (normalizedStatus === "CANCELLED") {
+        if (!normalizedReason) {
+          throw createHttpError(400, "Cancellation reason is required");
+        }
 
-    if (normalizedStatus === "CANCELLED") {
-      const normalizedReason = String(cancellationReason || "").trim();
-
-      if (!normalizedReason) {
-        return res.status(400).json({
-          success: false,
-          message: "Cancellation reason is required",
-        });
+        currentOrder.orderStatus = "CANCELLED";
+        currentOrder.cancellationReason = normalizedReason;
+        currentOrder.cancelledAt = new Date();
+        currentOrder.cancelledBy = "ADMIN";
+        currentOrder.adminOrderType = "FAILED";
+      } else {
+        currentOrder.cancellationReason = null;
+        currentOrder.cancelledAt = null;
+        currentOrder.cancelledBy = null;
+        currentOrder.adminOrderType = null;
+        applyOrderStatusSideEffects(currentOrder, normalizedStatus);
       }
-
-      order.orderStatus = "CANCELLED";
-      order.cancellationReason = normalizedReason;
-      order.cancelledAt = new Date();
-      order.cancelledBy = "ADMIN";
-      order.adminOrderType = "FAILED";
-    } else {
-      order.cancellationReason = null;
-      order.cancelledAt = null;
-      order.cancelledBy = null;
-      order.adminOrderType = null;
-      applyOrderStatusSideEffects(order, normalizedStatus);
-    }
-
-    await order.save();
+    });
     await notifyOrderUser(order.user, order, normalizedStatus);
     const populatedOrder = await Order.findById(order._id).populate(
       "user",
@@ -2149,6 +2186,12 @@ const updateOrderStatus = async (req, res) => {
       order: populatedOrder,
     });
   } catch (error) {
+    if (error.statusCode) {
+      return res
+        .status(error.statusCode)
+        .json({ success: false, message: error.message });
+    }
+
     res.status(500).json({
       success: false,
       message: "Something went wrong",
@@ -2161,43 +2204,30 @@ const advanceOrderPhase = async (req, res) => {
   try {
     const { orderId } = req.params;
 
-    const order = await Order.findById(orderId);
+    const order = await changeOrderStatus(orderId, (currentOrder) => {
+      const currentStatus = normalizeOrderStatus(currentOrder.orderStatus);
 
-    if (!order) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Order not found" });
-    }
+      if (currentStatus === "CANCELLED") {
+        throw createHttpError(400, "Cancelled orders cannot be advanced");
+      }
 
-    const currentStatus = normalizeOrderStatus(order.orderStatus);
+      const currentIndex = ORDER_PHASES.indexOf(currentStatus);
 
-    if (currentStatus === "CANCELLED") {
-      return res.status(400).json({
-        success: false,
-        message: "Cancelled orders cannot be advanced",
-      });
-    }
+      if (currentIndex === -1) {
+        throw createHttpError(
+          400,
+          "Order is in an unknown status and cannot be advanced",
+        );
+      }
 
-    const currentIndex = ORDER_PHASES.indexOf(currentStatus);
+      if (currentIndex >= ORDER_PHASES.length - 1) {
+        throw createHttpError(400, "Order is already in the final phase");
+      }
 
-    if (currentIndex === -1) {
-      return res.status(400).json({
-        success: false,
-        message: "Order is in an unknown status and cannot be advanced",
-      });
-    }
+      applyOrderStatusSideEffects(currentOrder, ORDER_PHASES[currentIndex + 1]);
+    });
+    const nextStatus = order.orderStatus;
 
-    if (currentIndex >= ORDER_PHASES.length - 1) {
-      return res.status(400).json({
-        success: false,
-        message: "Order is already in the final phase",
-      });
-    }
-
-    const nextStatus = ORDER_PHASES[currentIndex + 1];
-
-    applyOrderStatusSideEffects(order, nextStatus);
-    await order.save();
     await notifyOrderUser(order.user, order, nextStatus);
 
     return res.status(200).json({
@@ -2206,6 +2236,12 @@ const advanceOrderPhase = async (req, res) => {
       order,
     });
   } catch (error) {
+    if (error.statusCode) {
+      return res
+        .status(error.statusCode)
+        .json({ success: false, message: error.message });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Something went wrong",

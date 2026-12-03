@@ -230,6 +230,7 @@ const orderSchema = new mongoose.Schema(
       trim: true,
     },
     deliveredAt: Date,
+    deliveryWhatsAppAt: Date,
     readyToPickAt: Date,
     inTransitAt: Date,
     shippedAt: Date,

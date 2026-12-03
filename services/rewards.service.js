@@ -81,30 +81,90 @@ const creditSignupBonus = async (userId) => {
   return tx;
 };
 
-const earnRewardPoints = async ({ userId, points: configuredPoints, orderId }) => {
-  const user = await User.findById(userId);
-
-  if (!user) return null;
-
-  const points = normalizePointValue(configuredPoints);
-
-  if (points <= 0) return null;
-
-  const tx = await WalletTransaction.create({
-    user: user._id,
+// An order's reward that is currently in the customer's balance. Orders placed before
+// points moved to delivery already have one, so they are never credited twice.
+const findActiveOrderReward = (orderId, session) =>
+  WalletTransaction.findOne({
     type: "ORDER_REWARD",
-    amount: 0,
-    points,
-    sourceOrder: orderId || null,
-    note: "Reward points for order",
-    expiresAt: null,
-    status: "SETTLED",
-  });
+    sourceOrder: orderId,
+    reversedAt: null,
+  }).session(session);
+
+// Credits the order's reward points. Call inside the transaction that marks the order
+// DELIVERED. Returns the points the customer has earned on this order.
+const creditOrderReward = async ({ order, session }) => {
+  const existingReward = await findActiveOrderReward(order._id, session);
+
+  if (existingReward) return normalizePointValue(existingReward.points);
+
+  const points = normalizePointValue(order.rewardPointsEarned);
+
+  if (points <= 0) return 0;
+
+  const user = await User.findById(order.user).session(session);
+
+  if (!user) return 0;
+
+  await WalletTransaction.create(
+    [
+      {
+        user: user._id,
+        type: "ORDER_REWARD",
+        amount: 0,
+        points,
+        sourceOrder: order._id,
+        note: "Reward points for delivered order",
+        expiresAt: null,
+        status: "SETTLED",
+      },
+    ],
+    { session },
+  );
 
   syncPointBalance(user, getPointBalance(user) + points);
-  await user.save();
+  await user.save({ session });
 
-  return tx;
+  return points;
+};
+
+// Takes back points earned on an order. Call inside the transaction that cancels it.
+// If some were already spent, the balance stops at 0 instead of going negative.
+const reverseOrderReward = async ({ order, session }) => {
+  const reward = await findActiveOrderReward(order._id, session);
+
+  if (!reward) return 0;
+
+  reward.reversedAt = new Date();
+  await reward.save({ session });
+
+  const user = await User.findById(reward.user).session(session);
+
+  if (!user) return 0;
+
+  const balance = getPointBalance(user);
+  const points = Math.min(balance, normalizePointValue(reward.points));
+
+  if (points <= 0) return 0;
+
+  await WalletTransaction.create(
+    [
+      {
+        user: user._id,
+        type: "ADJUSTMENT",
+        amount: 0,
+        points: -points,
+        sourceOrder: order._id,
+        note: "Reward points deducted for cancelled order",
+        status: "SETTLED",
+      },
+    ],
+    { session },
+  );
+
+  syncPointBalance(user, balance - points);
+  await user.save({ session });
+
+  return points;
 };
 
 const redeemPoints = async ({ userId, points }) => {
@@ -199,7 +259,8 @@ const settleMaturedOrderRewards = async () => {
 
 module.exports = {
   creditSignupBonus,
-  earnRewardPoints,
+  creditOrderReward,
+  reverseOrderReward,
   getPointBalance,
   redeemPoints,
   expireSignupBonuses,

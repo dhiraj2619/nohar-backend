@@ -35,6 +35,11 @@ const walletTransactionSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Set on an ORDER_REWARD when its points were taken back (order cancelled).
+    reversedAt: {
+      type: Date,
+      default: null,
+    },
     status: {
       type: String,
       enum: ["ACTIVE", "EXPIRED", "REDEEMED", "SETTLED"],
