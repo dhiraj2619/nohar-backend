@@ -29,6 +29,7 @@ const {
 } = require("../config/config");
 const { sendPushToUsers } = require("../services/notification.service");
 const {
+  sendNewOrderAlertToOwner,
   sendOrderConfirmationToCustomer,
   sendOrderDeliveredToCustomer,
 } = require("../services/orderAlert.service");
@@ -1157,6 +1158,11 @@ const runPostOrderTasks = ({ userId, order, customer, customerEmail }) => {
   setImmediate(async () => {
     await Promise.allSettled([
       notifyOrderUser(userId, order, "ORDER_PLACED"),
+      sendNewOrderAlertToOwner({
+        order,
+        orderNumber: getOrderNumber(order),
+        customer,
+      }),
       sendOrderConfirmationToCustomer({
         order,
         orderNumber: getOrderNumber(order),

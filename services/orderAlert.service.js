@@ -1,12 +1,20 @@
 // WhatsApp "Order confirmed" and "Order delivered" messages sent to the customer
 // through the Fast2SMS WhatsApp API (https://www.fast2sms.com/dev/whatsapp), on the
-// phone number they verified with OTP at login (User.phone).
+// phone number they verified with OTP at login (User.phone), plus a "New order
+// received" alert to the store owner.
 //
 // Required env vars (a message is skipped silently until they are set):
 //   FAST2SMS_API_KEY                       – same key already used for OTP
 //   FAST2SMS_WA_PHONE_NUMBER_ID            – "Phone Number ID" from Fast2SMS → WhatsApp
 //   FAST2SMS_WA_ORDER_CONFIRM_MESSAGE_ID   – "Message ID" of the approved confirmed template
 //   FAST2SMS_WA_ORDER_DELIVERED_MESSAGE_ID – "Message ID" of the approved delivered template
+//   FAST2SMS_WA_ORDER_ALERT_MESSAGE_ID     – "Message ID" of the approved owner template
+//   ORDER_ALERT_WHATSAPP_NUMBERS           – owner number(s), comma separated, e.g. 9876543210,9123456789
+//
+// Owner template must have exactly 7 variables, in this order:
+//   {{1}} order number   {{2}} customer name   {{3}} customer phone
+//   {{4}} items          {{5}} total amount    {{6}} payment
+//   {{7}} delivery address
 //
 // Delivered template must have exactly 2 variables, in this order:
 //   {{1}} order number without prefix (e.g. 123456)   {{2}} reward points earned
@@ -23,6 +31,8 @@ const {
   FAST2SMS_WA_PHONE_NUMBER_ID,
   FAST2SMS_WA_ORDER_CONFIRM_MESSAGE_ID,
   FAST2SMS_WA_ORDER_DELIVERED_MESSAGE_ID,
+  FAST2SMS_WA_ORDER_ALERT_MESSAGE_ID,
+  ORDER_ALERT_WHATSAPP_NUMBERS,
 } = require("../config/config");
 
 const FAST2SMS_WHATSAPP_URL = "https://www.fast2sms.com/dev/whatsapp";
@@ -38,6 +48,12 @@ const toIndianMobile = (value) => {
   const digits = String(value ?? "").replace(/\D/g, "").slice(-10);
   return /^[6-9]\d{9}$/.test(digits) ? digits : "";
 };
+
+const getOwnerNumbers = () =>
+  String(ORDER_ALERT_WHATSAPP_NUMBERS || "")
+    .split(",")
+    .map(toIndianMobile)
+    .filter(Boolean);
 
 // WhatsApp template variables cannot contain new lines, tabs or 4+ spaces,
 // and Fast2SMS uses "|" to separate variables – clean every value.
@@ -85,6 +101,36 @@ const buildCustomerVariables = ({ order, orderNumber }) =>
     getCustomerItemsText(order),
   ].map((value) => cleanVariable(value, 900));
 
+const formatRupees = (amount) =>
+  `Rs. ${Number(amount || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+const buildOwnerVariables = ({ order, orderNumber, customer }) => {
+  const shipping = order?.shippingInfo || {};
+  const items = (order?.orderItems || [])
+    .map((item) => `${item?.name || "Product"} x${Number(item?.quantity || 0)}`)
+    .join(", ");
+  const address = [
+    shipping.flatNo,
+    shipping.area,
+    shipping.landmark,
+    shipping.city,
+    shipping.state,
+    shipping.pincode,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return [
+    orderNumber,
+    customer?.fullName || shipping.name || "Customer",
+    customer?.phone || shipping.mobile || "N/A",
+    items,
+    formatRupees(order?.totalPrice),
+    getPaymentText(order),
+    address,
+  ].map((value) => cleanVariable(value));
+};
+
 const sendWhatsAppTemplate = async ({ label, messageId, numbers, variables }) => {
   if (
     !FAST2SMS_API_KEY ||
@@ -122,6 +168,14 @@ const sendWhatsAppTemplate = async ({ label, messageId, numbers, variables }) =>
   }
 };
 
+const sendNewOrderAlertToOwner = ({ order, orderNumber, customer }) =>
+  sendWhatsAppTemplate({
+    label: "Owner order WhatsApp",
+    messageId: FAST2SMS_WA_ORDER_ALERT_MESSAGE_ID,
+    numbers: getOwnerNumbers(),
+    variables: buildOwnerVariables({ order, orderNumber, customer }),
+  });
+
 const sendOrderConfirmationToCustomer = ({ order, orderNumber, customer }) => {
   const customerNumber = toIndianMobile(customer?.phone);
 
@@ -154,6 +208,7 @@ const sendOrderDeliveredToCustomer = async ({ orderNumber, customer, points }) =
 };
 
 module.exports = {
+  sendNewOrderAlertToOwner,
   sendOrderConfirmationToCustomer,
   sendOrderDeliveredToCustomer,
 };
