@@ -918,8 +918,51 @@ const getProductById = async (req, res) => {
   }
 };
 
+// Removes the product and takes it out of any offers. Its Cloudinary images are kept on
+// purpose: past orders store the image URL and still show it.
+const deleteProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid product id",
+      });
+    }
+
+    const product = await Product.findByIdAndDelete(id);
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "Product not found",
+      });
+    }
+
+    await Offer.updateMany(
+      { applicableProducts: product._id },
+      { $pull: { applicableProducts: product._id } },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Product deleted successfully",
+      data: { _id: product._id },
+    });
+  } catch (error) {
+    console.error("Error deleting product:", error);
+    return res.status(500).json({
+      success: false,
+      message: "An error occurred while deleting the product",
+      error: error.message,
+    });
+  }
+};
+
 module.exports = {
   createProduct,
+  deleteProduct,
   updateProduct,
   getProductsBycollections,
   getProductsByCategories,
