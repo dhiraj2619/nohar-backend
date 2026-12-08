@@ -1479,6 +1479,16 @@ const createAdminManualOrder = async (req, res) => {
       });
     }
 
+    // Same as website/app orders: credited (with the delivered WhatsApp) when the
+    // order is marked DELIVERED, taken back if it is cancelled.
+    const rewardPointsEarned = normalizedOrderItems.reduce(
+      (total, item) =>
+        total +
+        Math.max(0, Number(item.rewardPoints || 0)) *
+          Math.max(1, Number(item.quantity || 1)),
+      0,
+    );
+
     const order = new Order({
       user: customer._id,
       shippingInfo: selectedAddress,
@@ -1487,6 +1497,7 @@ const createAdminManualOrder = async (req, res) => {
       adminOrderType: "MANUAL",
       totalPrice: resolvedTotal,
       originalTotalPrice: resolvedTotal,
+      rewardPointsEarned,
       pointsUsed: pointsToUse,
       walletAmountUsed: pointsToUse,
       walletAppliedAmount: pointsToUse,
@@ -2342,6 +2353,9 @@ const deleteAdminManualOrder = async (req, res) => {
 
       await customer.save({ session });
     }
+
+    // Take back points earned if the order was already delivered.
+    await reverseOrderReward({ order, session });
 
     order.isDeleted = true;
     order.deletedAt = new Date();
