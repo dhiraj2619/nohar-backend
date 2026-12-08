@@ -1532,6 +1532,19 @@ const createAdminManualOrder = async (req, res) => {
       "_id fullName email phone",
     );
 
+    // Same customer intimation as a website/app order (push + WhatsApp confirmation).
+    // The owner alert is skipped: the order was created by the admin.
+    setImmediate(async () => {
+      await Promise.allSettled([
+        notifyOrderUser(customer._id, order, "ORDER_PLACED"),
+        sendOrderConfirmationToCustomer({
+          order,
+          orderNumber: getOrderNumber(order),
+          customer,
+        }),
+      ]);
+    });
+
     return res.status(201).json({
       success: true,
       message: "Manual failed order created successfully",
