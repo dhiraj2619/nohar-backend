@@ -12,8 +12,8 @@ const Product = require("../models/products.model");
 const AdminInfo = require("../models/adminInfo.model");
 const {
   getCodCharge,
-  normalizeCodChargeValue,
-  normalizeCodChargeType,
+  normalizeCodChargeAmount,
+  normalizeCodChargePercent,
 } = require("../utils/codCharge");
 const {
   getPrepaidDiscount,
@@ -59,8 +59,8 @@ const DEFAULT_STORE_DETAILS = {
   gstNumber: "27CAAPB9203J2ZX",
   authorizedSignatory: "Nohar Cosmetics",
   allowCOD: true,
-  codChargeType: "NONE",
-  codChargeValue: 0,
+  codChargePercent: 0,
+  codChargeMinimum: 0,
   allowOnline: true,
   prepaidDiscountType: "NONE",
   prepaidDiscountValue: 0,
@@ -318,8 +318,8 @@ const getStoreDetails = async () => {
       settings?.allowCOD !== undefined
         ? Boolean(settings.allowCOD)
         : DEFAULT_STORE_DETAILS.allowCOD,
-    codChargeType: normalizeCodChargeType(settings?.codChargeType),
-    codChargeValue: normalizeCodChargeValue(settings?.codChargeValue),
+    codChargePercent: normalizeCodChargePercent(settings?.codChargePercent),
+    codChargeMinimum: normalizeCodChargeAmount(settings?.codChargeMinimum),
     prepaidDiscountType: normalizePrepaidDiscountType(
       settings?.prepaidDiscountType,
     ),
@@ -1794,7 +1794,7 @@ const createOrder = async (req, res) => {
 
     if (normalizedPaymentMode === "COD" && normalizedTotal > 0) {
       const clientCodCharge = Math.min(
-        normalizeCodChargeValue(clientCodChargeInput),
+        normalizeCodChargeAmount(clientCodChargeInput),
         normalizedTotal,
       );
       const baseTotal = Number((normalizedTotal - clientCodCharge).toFixed(2));

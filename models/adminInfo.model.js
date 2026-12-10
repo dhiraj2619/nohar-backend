@@ -45,14 +45,15 @@ const adminInfoSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
-    // Charges added to Cash on Delivery orders: NONE, FLAT (codChargeValue
-    // is in Rs.) or PERCENT (codChargeValue is a % of the order total).
-    codChargeType: {
-      type: String,
-      enum: ["NONE", "FLAT", "PERCENT"],
-      default: "NONE",
+    // Charges added to Cash on Delivery orders: codChargePercent % of the
+    // order total, but never less than codChargeMinimum Rs.
+    codChargePercent: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 100,
     },
-    codChargeValue: {
+    codChargeMinimum: {
       type: Number,
       default: 0,
       min: 0,

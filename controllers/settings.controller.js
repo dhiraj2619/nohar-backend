@@ -1,7 +1,7 @@
 const AdminInfo = require("../models/adminInfo.model");
 const {
-  normalizeCodChargeType,
-  normalizeCodChargeValue,
+  normalizeCodChargeAmount,
+  normalizeCodChargePercent,
 } = require("../utils/codCharge");
 const {
   normalizePrepaidDiscountType,
@@ -62,8 +62,8 @@ const getOrCreateSettings = async () => {
 const buildPublicSettingsPayload = (settings) => ({
   allowCOD:
     settings?.allowCOD !== undefined ? Boolean(settings.allowCOD) : true,
-  codChargeType: normalizeCodChargeType(settings?.codChargeType),
-  codChargeValue: normalizeCodChargeValue(settings?.codChargeValue),
+  codChargePercent: normalizeCodChargePercent(settings?.codChargePercent),
+  codChargeMinimum: normalizeCodChargeAmount(settings?.codChargeMinimum),
   allowOnline:
     settings?.allowOnline !== undefined ? Boolean(settings.allowOnline) : true,
   prepaidDiscountType: normalizePrepaidDiscountType(settings?.prepaidDiscountType),
@@ -176,8 +176,8 @@ const updateSettings = async (req, res) => {
       maintenanceMode,
       allowCOD,
       allowCod,
-      codChargeType,
-      codChargeValue,
+      codChargePercent,
+      codChargeMinimum,
       allowOnline,
       prepaidDiscountType,
       prepaidDiscountValue,
@@ -211,21 +211,16 @@ const updateSettings = async (req, res) => {
         true,
       );
     }
-    if (codChargeType !== undefined) {
-      settings.codChargeType = normalizeCodChargeType(
-        codChargeType,
-        settings.codChargeType || "NONE",
-      );
+    if (codChargePercent !== undefined) {
+      const percent = Number(codChargePercent);
+      if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+        settings.codChargePercent = percent;
+      }
     }
-    if (codChargeValue !== undefined) {
-      const normalizedCodChargeValue = Number(codChargeValue);
-      const maxValue = settings.codChargeType === "PERCENT" ? 100 : Infinity;
-      if (
-        Number.isFinite(normalizedCodChargeValue) &&
-        normalizedCodChargeValue >= 0 &&
-        normalizedCodChargeValue <= maxValue
-      ) {
-        settings.codChargeValue = normalizedCodChargeValue;
+    if (codChargeMinimum !== undefined) {
+      const minimum = Number(codChargeMinimum);
+      if (Number.isFinite(minimum) && minimum >= 0) {
+        settings.codChargeMinimum = minimum;
       }
     }
     if (allowOnline !== undefined) {
