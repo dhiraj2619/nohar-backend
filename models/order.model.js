@@ -163,6 +163,18 @@ const orderSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    // Cash on Delivery charges included in totalPrice.
+    codCharge: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    // Prepaid (full online payment) discount already taken off totalPrice.
+    prepaidDiscount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     rewardPointsEarned: {
       type: Number,
       default: 0,

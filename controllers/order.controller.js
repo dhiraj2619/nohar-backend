@@ -10,6 +10,16 @@ const WalletTransaction = require("../models/walletTransaction.model");
 const ShippingInfo = require("../models/shippingInfo.model");
 const Product = require("../models/products.model");
 const AdminInfo = require("../models/adminInfo.model");
+const {
+  getCodCharge,
+  normalizeCodChargeValue,
+  normalizeCodChargeType,
+} = require("../utils/codCharge");
+const {
+  getPrepaidDiscount,
+  normalizePrepaidDiscountType,
+  normalizePrepaidDiscountValue,
+} = require("../utils/prepaidDiscount");
 const User = require("../models/users.model");
 const { markCartConverted } = require("../services/lead.service");
 const {
@@ -49,12 +59,16 @@ const DEFAULT_STORE_DETAILS = {
   gstNumber: "27CAAPB9203J2ZX",
   authorizedSignatory: "Nohar Cosmetics",
   allowCOD: true,
+  codChargeType: "NONE",
+  codChargeValue: 0,
   allowOnline: true,
+  prepaidDiscountType: "NONE",
+  prepaidDiscountValue: 0,
   allowPartial: false,
   partialPaymentType: "PERCENT",
   partialPaymentValue: 0,
   freeShippingAbove: 899,
-  ordersAcceptedAbove: 599,
+  ordersAcceptedAbove: 499,
   shippingCharges: 0,
   maintenanceMode: false,
 };
@@ -304,6 +318,14 @@ const getStoreDetails = async () => {
       settings?.allowCOD !== undefined
         ? Boolean(settings.allowCOD)
         : DEFAULT_STORE_DETAILS.allowCOD,
+    codChargeType: normalizeCodChargeType(settings?.codChargeType),
+    codChargeValue: normalizeCodChargeValue(settings?.codChargeValue),
+    prepaidDiscountType: normalizePrepaidDiscountType(
+      settings?.prepaidDiscountType,
+    ),
+    prepaidDiscountValue: normalizePrepaidDiscountValue(
+      settings?.prepaidDiscountValue,
+    ),
     allowOnline:
       settings?.allowOnline !== undefined
         ? Boolean(settings.allowOnline)
@@ -655,7 +677,12 @@ const buildInvoicePdf = async ({ order, customer, res }) => {
     normalizeCurrencyValue(storeDetails?.shippingCharges) > 0
       ? normalizeCurrencyValue(storeDetails.shippingCharges)
       : 0;
-  const shippingChargeFromOrder = Number((totalAmount - itemTotal).toFixed(2));
+  const codCharge = normalizeCurrencyValue(order?.codCharge || 0);
+  const prepaidDiscount = normalizeCurrencyValue(order?.prepaidDiscount || 0);
+  // COD charges and the prepaid discount are in the total but are not shipping.
+  const shippingChargeFromOrder = Number(
+    (totalAmount - codCharge + prepaidDiscount - itemTotal).toFixed(2),
+  );
   const shippingCharge =
     shippingChargeFromOrder > 0
       ? shippingChargeFromOrder
@@ -828,6 +855,10 @@ const buildInvoicePdf = async ({ order, customer, res }) => {
             shippingCharge > 0 ? formatCurrency(shippingCharge) : "Free",
           ],
         ]
+      : []),
+    ...(codCharge > 0 ? [["COD Charges", formatCurrency(codCharge)]] : []),
+    ...(prepaidDiscount > 0
+      ? [["Prepaid Discount", `- ${formatCurrency(prepaidDiscount)}`]]
       : []),
     ["Grand Total", formatCurrency(totalAmount)],
   ];
@@ -1622,6 +1653,8 @@ const createOrder = async (req, res) => {
       walletDeductedAmount,
       rewardPointsUsed,
       pointsUsed,
+      codCharge: clientCodChargeInput,
+      prepaidDiscount: clientPrepaidDiscountInput,
     } = req.body;
 
     const normalizedPaymentMode = String(paymentMode || "")
@@ -1637,7 +1670,7 @@ const createOrder = async (req, res) => {
       .trim()
       .toLowerCase();
     const storeDetails = await getStoreDetails();
-    const normalizedTotal = normalizeNumber(totalPrice);
+    let normalizedTotal = normalizeNumber(totalPrice);
     const normalizedOriginalTotal = normalizeNumber(originalTotalPrice);
     const normalizedPointsUsed = getHighestNumericValue(
       walletAmountUsed,
@@ -1749,10 +1782,52 @@ const createOrder = async (req, res) => {
     }
 
     const pointsToUse = normalizedPointsUsed;
-    const resolvedOriginalTotal =
+    let resolvedOriginalTotal =
       normalizedOriginalTotal > 0
         ? normalizedOriginalTotal
         : Number((normalizedTotal + pointsToUse).toFixed(2));
+
+    // COD charges come from the admin settings, not the client. Take off
+    // what the client added (older apps add nothing), then add the current
+    // setting, so the saved total always matches it.
+    let codCharge = 0;
+
+    if (normalizedPaymentMode === "COD" && normalizedTotal > 0) {
+      const clientCodCharge = Math.min(
+        normalizeCodChargeValue(clientCodChargeInput),
+        normalizedTotal,
+      );
+      const baseTotal = Number((normalizedTotal - clientCodCharge).toFixed(2));
+      codCharge = getCodCharge(baseTotal, storeDetails);
+
+      normalizedTotal = Number((baseTotal + codCharge).toFixed(2));
+      resolvedOriginalTotal = Number(
+        Math.max(resolvedOriginalTotal - clientCodCharge + codCharge, 0).toFixed(2),
+      );
+    }
+
+    // Prepaid discount: the customer has already paid the discounted total
+    // online, so totalPrice stays as paid. Record the discount, capped at
+    // what the admin setting allows.
+    let prepaidDiscount = 0;
+
+    if (normalizedPaymentMode === "FULL" && normalizedTotal > 0) {
+      const clientPrepaidDiscount = normalizePrepaidDiscountValue(
+        clientPrepaidDiscountInput,
+      );
+      const allowedPrepaidDiscount = getPrepaidDiscount(
+        normalizedTotal + clientPrepaidDiscount,
+        storeDetails,
+      );
+
+      if (clientPrepaidDiscount > allowedPrepaidDiscount) {
+        console.warn(
+          `Prepaid discount ${clientPrepaidDiscount} is above the allowed ${allowedPrepaidDiscount} for payment ${paymentId}`,
+        );
+      }
+
+      prepaidDiscount = Math.min(clientPrepaidDiscount, allowedPrepaidDiscount);
+    }
 
     if (!normalizedTotal || normalizedTotal <= 0) {
       return res
@@ -1934,6 +2009,8 @@ const createOrder = async (req, res) => {
       bookingSource: normalizedBookingSource,
       totalPrice: normalizedTotal,
       originalTotalPrice: resolvedOriginalTotal,
+      codCharge,
+      prepaidDiscount,
       rewardPointsEarned,
       pointsUsed: pointsToUse,
       walletAmountUsed: pointsToUse,

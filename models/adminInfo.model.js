@@ -45,9 +45,33 @@ const adminInfoSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // Charges added to Cash on Delivery orders: NONE, FLAT (codChargeValue
+    // is in Rs.) or PERCENT (codChargeValue is a % of the order total).
+    codChargeType: {
+      type: String,
+      enum: ["NONE", "FLAT", "PERCENT"],
+      default: "NONE",
+    },
+    codChargeValue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     allowOnline: {
       type: Boolean,
       default: true,
+    },
+    // Discount on fully prepaid (online) orders: NONE, FLAT (value in Rs.)
+    // or PERCENT (value is a % of the order total).
+    prepaidDiscountType: {
+      type: String,
+      enum: ["NONE", "FLAT", "PERCENT"],
+      default: "NONE",
+    },
+    prepaidDiscountValue: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     allowPartial: {
       type: Boolean,
@@ -70,7 +94,7 @@ const adminInfoSchema = new mongoose.Schema(
     },
     ordersAcceptedAbove: {
       type: Number,
-      default: 599,
+      default: 499,
       min: 0,
     },
     shippingCharges: {

@@ -1,4 +1,12 @@
 const AdminInfo = require("../models/adminInfo.model");
+const {
+  normalizeCodChargeType,
+  normalizeCodChargeValue,
+} = require("../utils/codCharge");
+const {
+  normalizePrepaidDiscountType,
+  normalizePrepaidDiscountValue,
+} = require("../utils/prepaidDiscount");
 const Cloudinary = require("cloudinary");
 
 const toBoolean = (value, fallback = false) => {
@@ -54,8 +62,14 @@ const getOrCreateSettings = async () => {
 const buildPublicSettingsPayload = (settings) => ({
   allowCOD:
     settings?.allowCOD !== undefined ? Boolean(settings.allowCOD) : true,
+  codChargeType: normalizeCodChargeType(settings?.codChargeType),
+  codChargeValue: normalizeCodChargeValue(settings?.codChargeValue),
   allowOnline:
     settings?.allowOnline !== undefined ? Boolean(settings.allowOnline) : true,
+  prepaidDiscountType: normalizePrepaidDiscountType(settings?.prepaidDiscountType),
+  prepaidDiscountValue: normalizePrepaidDiscountValue(
+    settings?.prepaidDiscountValue,
+  ),
   allowPartial:
     settings?.allowPartial !== undefined ? Boolean(settings.allowPartial) : false,
   partialPaymentType:
@@ -77,7 +91,7 @@ const buildPublicSettingsPayload = (settings) => ({
       : settings?.freeShippingAbove !== undefined &&
           settings?.freeShippingAbove !== null
         ? Number(settings.freeShippingAbove)
-        : 599,
+        : 499,
   shippingCharges:
     settings?.shippingCharges !== undefined &&
     settings?.shippingCharges !== null
@@ -162,7 +176,11 @@ const updateSettings = async (req, res) => {
       maintenanceMode,
       allowCOD,
       allowCod,
+      codChargeType,
+      codChargeValue,
       allowOnline,
+      prepaidDiscountType,
+      prepaidDiscountValue,
       allowPartial,
       partialPaymentType,
       partialPaymentValue,
@@ -193,8 +211,42 @@ const updateSettings = async (req, res) => {
         true,
       );
     }
+    if (codChargeType !== undefined) {
+      settings.codChargeType = normalizeCodChargeType(
+        codChargeType,
+        settings.codChargeType || "NONE",
+      );
+    }
+    if (codChargeValue !== undefined) {
+      const normalizedCodChargeValue = Number(codChargeValue);
+      const maxValue = settings.codChargeType === "PERCENT" ? 100 : Infinity;
+      if (
+        Number.isFinite(normalizedCodChargeValue) &&
+        normalizedCodChargeValue >= 0 &&
+        normalizedCodChargeValue <= maxValue
+      ) {
+        settings.codChargeValue = normalizedCodChargeValue;
+      }
+    }
     if (allowOnline !== undefined) {
       settings.allowOnline = toBoolean(allowOnline, true);
+    }
+    if (prepaidDiscountType !== undefined) {
+      settings.prepaidDiscountType = normalizePrepaidDiscountType(
+        prepaidDiscountType,
+        settings.prepaidDiscountType || "NONE",
+      );
+    }
+    if (prepaidDiscountValue !== undefined) {
+      const normalizedPrepaidDiscountValue = Number(prepaidDiscountValue);
+      const maxValue = settings.prepaidDiscountType === "PERCENT" ? 100 : Infinity;
+      if (
+        Number.isFinite(normalizedPrepaidDiscountValue) &&
+        normalizedPrepaidDiscountValue >= 0 &&
+        normalizedPrepaidDiscountValue <= maxValue
+      ) {
+        settings.prepaidDiscountValue = normalizedPrepaidDiscountValue;
+      }
     }
     if (allowPartial !== undefined) {
       settings.allowPartial = toBoolean(allowPartial, false);
